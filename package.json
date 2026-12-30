@@ -50,6 +50,11 @@
     ]
   },
   "engines": {
-    "node": ">=18.0"
+    "node": ">=24.0"
+  },
+  "allowScripts": {
+    "@swc/core@1.15.26": true,
+    "core-js@3.49.0": true,
+    "fsevents@2.3.3": true
   }
 }
