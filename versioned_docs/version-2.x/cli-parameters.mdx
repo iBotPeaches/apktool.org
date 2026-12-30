@@ -43,12 +43,6 @@ _Options used for decoding commands (`apktool d file.apk {options}`)_
 - Forces the deletion of the destination directory.
 
 ```
---force-manifest
-```
-
-- Forces Apktool to decode `AndroidManifest.xml` regardless of your decoding options.
-
-```
 --keep-broken-res
 ```
 
@@ -82,6 +76,14 @@ _Options used for decoding commands (`apktool d file.apk {options}`)_
 ```
 
 - Only disassembles dex classes that are in the root of the application.
+
+```
+--only-manifest
+```
+
+- Only decode `AndroidManifest.xml` without resources.
+  - Cannot be combined with `-r, --no-res`.
+  - Replaces `-r --force-manifest` as of `2.12.0`.
 
 ```
 -p, --frame-path <DIR>
