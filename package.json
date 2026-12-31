@@ -21,7 +21,6 @@
     "@docusaurus/plugin-content-docs": "^3.10.0",
     "@docusaurus/preset-classic": "^3.10.0",
     "@docusaurus/theme-classic": "^3.10.0",
-    "@docusaurus/types": "^3.10.2",
     "@mdx-js/react": "^3.0.0",
     "clsx": "^2.0.0",
     "prism-react-renderer": "^2.3.0",
@@ -53,8 +52,8 @@
     "node": ">=24.0"
   },
   "allowScripts": {
-    "@swc/core@1.15.26": true,
     "core-js@3.49.0": true,
-    "fsevents@2.3.3": true
+    "fsevents@2.3.3": true,
+    "@swc/core@1.16.32": true
   }
 }
