@@ -1,0 +1,151 @@
+name: Release Post
+run-name: Release post for ${{ inputs.version || 'latest release' }}
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Apktool version (ie 3.1.0), defaults to the latest GitHub release
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  APKTOOL_REPO: iBotPeaches/Apktool
+
+jobs:
+  release-post:
+    name: Open release PR
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: github.repository == 'iBotPeaches/apktool.org'
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          version="${INPUT_VERSION#v}"
+          if [ -z "$version" ]; then
+            version="$(gh release view --repo "$APKTOOL_REPO" --json tagName --jq .tagName)"
+            version="${version#v}"
+          fi
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version '$version' is not in the form X.Y.Z."
+            exit 1
+          fi
+
+          previous="$(sed -n -E 's|.*/downloads/apktool_([0-9.]+)\.jar.*|\1|p' docusaurus.config.ts)"
+          if [ "$previous" = "$version" ]; then
+            echo "::error::The site is already on $version."
+            exit 1
+          fi
+
+          jar="apktool_$version.jar"
+          gh release download "v$version" --repo "$APKTOOL_REPO" --pattern "$jar" --dir "$RUNNER_TEMP"
+
+          sha256="$(sha256sum "$RUNNER_TEMP/$jar" | cut -d' ' -f1)"
+          md5="$(md5sum "$RUNNER_TEMP/$jar" | cut -d' ' -f1)"
+          digest="$(gh release view "v$version" --repo "$APKTOOL_REPO" --json assets --jq ".assets[] | select(.name == \"$jar\") | .digest")"
+          if [ "$digest" != "sha256:$sha256" ]; then
+            echo "::error::Downloaded $jar ($sha256) does not match the release digest ($digest)."
+            exit 1
+          fi
+
+          if gh attestation verify "$RUNNER_TEMP/$jar" --repo "$APKTOOL_REPO" > /dev/null; then
+            echo "attested=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Could not verify an attestation for $jar."
+            echo "attested=no" >> "$GITHUB_OUTPUT"
+          fi
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          echo "md5=$md5" >> "$GITHUB_OUTPUT"
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          echo "branch=release/v$version" >> "$GITHUB_OUTPUT"
+
+      - name: Generate post
+        id: post
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          MD5: ${{ steps.release.outputs.md5 }}
+          SHA256: ${{ steps.release.outputs.sha256 }}
+        run: |
+          post="$(.github/scripts/release-post.sh)"
+          echo "path=$post" >> "$GITHUB_OUTPUT"
+          git status --short
+
+      - name: Push release branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+          BRANCH: ${{ steps.release.outputs.branch }}
+        run: |
+          gh auth setup-git
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git add blog docs/unreleased.mdx docusaurus.config.ts src/pages/index.js
+          git commit -m "release: $VERSION"
+          git push origin "$BRANCH"
+
+      - name: Open pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+          PREVIOUS: ${{ steps.release.outputs.previous }}
+          ATTESTED: ${{ steps.release.outputs.attested }}
+          BRANCH: ${{ steps.release.outputs.branch }}
+          POST: ${{ steps.post.outputs.path }}
+        run: |
+          compare="repos/$APKTOOL_REPO/compare/v$PREVIOUS...v$VERSION"
+          total="$(gh api "$compare?per_page=1" --jq .total_commits)"
+          authors="$(gh api "$compare" --paginate --jq '.commits[] | .author.login // .commit.author.name' \
+            | sort | uniq -c | sort -rn | awk '{ count = $1; $1 = ""; printf "| %s | %s |\n", substr($0, 2), count }')"
+
+          cat > body.md <<EOF
+          Release post and version bump for [v$VERSION](https://github.com/$APKTOOL_REPO/releases/tag/v$VERSION).
+
+          ### Before merging
+
+          - [ ] Replace the \`TODO\` summary in \`$POST\`
+          - [ ] Review the changelog and the \`authors\` of the post
+          - [ ] Upload \`apktool_$VERSION.jar\` to [Bitbucket](https://bitbucket.org/iBotPeaches/apktool/downloads), the download links point there
+
+          ### For the post
+
+          $total commits since [v$PREVIOUS](https://github.com/$APKTOOL_REPO/compare/v$PREVIOUS...v$VERSION). Attestation verified: $ATTESTED.
+
+          | Author | Commits |
+          | --- | --- |
+          $authors
+          EOF
+
+          gh pr create \
+            --draft \
+            --base "$GITHUB_REF_NAME" \
+            --head "$BRANCH" \
+            --title "release: $VERSION" \
+            --body-file body.md >> "$GITHUB_STEP_SUMMARY"
+
+      # Pull requests opened with GITHUB_TOKEN do not trigger other workflows, so the
+      # required check would never report. workflow_dispatch is exempt from that rule.
+      - name: Start CI on the release branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.release.outputs.branch }}
+        run: gh workflow run ci.yml --ref "$BRANCH"
